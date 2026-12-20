@@ -1,0 +1,148 @@
+AWSTemplateFormatVersion: '2010-09-09'
+
+Transform: AWS::Serverless-2016-10-31
+
+Description: Event-driven serverless task application
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 10
+    MemorySize: 128
+
+Resources:
+
+  # DynamoDB Table
+  TasksTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: taskId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: taskId
+          KeyType: HASH
+
+  # EventBridge Event Bus
+  TaskEventBus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name: !Sub "${AWS::StackName}-tasks"
+
+  # SQS Queue
+  TaskQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 60
+
+  # API Gateway
+  TasksApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - "*"
+        AllowMethods:
+          - POST
+        AllowHeaders:
+          - content-type
+
+  # Lambda Function 1: Create Task
+  CreateTaskFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambda/create_task/
+      Handler: app.handler
+
+      Environment:
+        Variables:
+          TASKS_TABLE: !Ref TasksTable
+          EVENT_BUS_NAME: !Ref TaskEventBus
+
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt TasksTable.Arn
+
+            - Effect: Allow
+              Action:
+                - events:PutEvents
+              Resource: !GetAtt TaskEventBus.Arn
+
+      Events:
+        CreateTask:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref TasksApi
+            Path: /tasks
+            Method: POST
+
+  # EventBridge Rule
+  TaskCreatedRule:
+    Type: AWS::Events::Rule
+    Properties:
+      EventBusName: !Ref TaskEventBus
+      EventPattern:
+        source:
+          - task.application
+        detail-type:
+          - TaskCreated
+      Targets:
+        - Id: TaskQueueTarget
+          Arn: !GetAtt TaskQueue.Arn
+
+  # SQS Queue Policy
+  TaskQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref TaskQueue
+
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action:
+              - sqs:SendMessage
+            Resource: !GetAtt TaskQueue.Arn
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !GetAtt TaskCreatedRule.Arn
+
+  # Lambda Function 2: Process Events
+  ProcessEventFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambda/process_event/
+      Handler: app.handler
+
+      Policies:
+        - SQSPollerPolicy:
+            QueueName: !GetAtt TaskQueue.QueueName
+
+      Events:
+        TaskQueueEvent:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt TaskQueue.Arn
+            BatchSize: 1
+
+Outputs:
+
+  ApiId:
+    Description: Task API identifier
+    Value: !Ref TasksApi
+
+  DynamoDBTable:
+    Description: DynamoDB table
+    Value: !Ref TasksTable
+
+  EventBusName:
+    Description: EventBridge event bus
+    Value: !Ref TaskEventBus
