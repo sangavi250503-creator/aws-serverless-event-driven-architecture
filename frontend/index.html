@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+
+  <meta name="viewport"
+        content="width=device-width, initial-scale=1.0">
+
+  <title>Serverless Task Manager</title>
+</head>
+
+<body>
+
+  <h1>Serverless Task Manager</h1>
+
+  <p>Event-Driven AWS Serverless Architecture Project</p>
+
+  <label for="task">Enter Task:</label>
+
+  <input
+    type="text"
+    id="task"
+    placeholder="Enter a task"
+  >
+
+  <button onclick="createTask()">
+    Create Task
+  </button>
+
+  <p id="result"></p>
+
+  <script>
+
+    // Replace only after deploying the API.
+    const API_URL = "";
+
+    async function createTask() {
+
+      const task = document.getElementById("task").value;
+      const result = document.getElementById("result");
+
+      if (!task.trim()) {
+        result.textContent = "Please enter a task.";
+        return;
+      }
+
+      if (!API_URL) {
+        result.textContent =
+          "Demo only: AWS API is not deployed.";
+        return;
+      }
+
+      try {
+
+        const response = await fetch(API_URL, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ task })
+        });
+
+        const data = await response.json();
+
+        result.textContent =
+          data.message || "Request completed.";
+
+      } catch (error) {
+
+        result.textContent =
+          "Unable to connect to the API.";
+
+      }
+    }
+
+  </script>
+
+</body>
+</html>
